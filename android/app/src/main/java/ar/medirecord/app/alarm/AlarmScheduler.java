@@ -6,6 +6,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 
+import java.util.HashMap;
+import java.util.Map;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -20,21 +23,51 @@ public final class AlarmScheduler {
 
     private AlarmScheduler() {}
 
-    /** Reemplaza todas las alarmas programadas por `alarms`. */
-    static void replace(Context c, JSONArray alarms, boolean sound, boolean vibration) {
-        cancel(c, AlarmStore.alarms(c));
+    // Al iniciar el proceso o cambiar el permiso, volver a registrar incluso las que coinciden.
+    private static Boolean lastExact;
+
+    static synchronized void replace(Context c, JSONArray alarms, boolean sound, boolean vibration) {
+        AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+        boolean exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms();
+        Map<Integer, JSONObject> previous = new HashMap<>();
+        JSONArray stored = AlarmStore.alarms(c);
+        for (int i = 0; i < stored.length(); i++) {
+            JSONObject a = stored.optJSONObject(i);
+            if (a != null) previous.put(a.optInt("id"), a);
+        }
+        long now = System.currentTimeMillis();
+        JSONArray changed = new JSONArray();
+        for (int i = 0; i < alarms.length(); i++) {
+            JSONObject a = alarms.optJSONObject(i);
+            if (a == null) continue;
+            JSONObject old = previous.remove(a.optInt("id"));
+            if (lastExact != null && lastExact == exact && old != null && old.toString().equals(a.toString())) continue;
+            changed.put(a);
+        }
+        // Una alarma vencida puede estar en tránsito o demorada por Android.
+        // Cancelarla al refrescar justo a la hora de la toma puede impedir su entrega.
+        JSONArray removed = new JSONArray();
+        for (JSONObject a : previous.values()) {
+            if (a.optLong("at") > now) removed.put(a);
+        }
+        cancel(c, removed);
+        // AlarmManager reemplaza el mismo PendingIntent sin cancelarlo primero.
+        schedule(c, changed);
         AlarmStore.save(c, alarms, sound, vibration);
-        scheduleStored(c);
+        lastExact = exact;
     }
 
-    static void cancelAll(Context c) {
+    static synchronized void cancelAll(Context c) {
         cancel(c, AlarmStore.alarms(c));
         AlarmStore.save(c, new JSONArray(), AlarmStore.sound(c), AlarmStore.vibration(c));
     }
 
     /** Vuelve a programar lo guardado (después de reiniciar o actualizar la app). */
-    static void scheduleStored(Context c) {
-        JSONArray alarms = AlarmStore.alarms(c);
+    static synchronized void scheduleStored(Context c) {
+        schedule(c, AlarmStore.alarms(c));
+    }
+
+    private static void schedule(Context c, JSONArray alarms) {
         long now = System.currentTimeMillis();
         for (int i = 0; i < alarms.length(); i++) {
             JSONObject a = alarms.optJSONObject(i);

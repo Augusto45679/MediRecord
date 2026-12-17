@@ -63,6 +63,23 @@ describe('localApi (app sin conexión)', () => {
     expect(up.map(u => new Date(u.at).getHours())).toEqual([20]);
   });
 
+  it('respeta las 08:00 locales incluso en días de cambio de hora', async () => {
+    vi.setSystemTime(new Date(2026, 2, 7, 22));
+    await post('/api/medicines', { ...MET, times: ['08:00'] });
+    const up = await localApi<{ at: string }[]>('/api/doses/upcoming?days=2');
+    expect(up.map(u => u.at)).toEqual([new Date(2026, 2, 8, 8).toISOString()]);
+  });
+
+  it('conserva el aviso pospuesto aunque venza el plazo original', async () => {
+    await post('/api/medicines', { ...MET, times: ['08:00'] });
+    vi.setSystemTime(new Date(2026, 10, 26, 8, 55));
+    const id = (await localApi<DayDoses>('/api/doses/today')).doses[0].id;
+    await post(`/api/doses/${id}/postpone`, { minutes: 10 });
+    vi.setSystemTime(new Date(2026, 10, 26, 9, 1));
+    const up = await localApi<{ at: string }[]>('/api/doses/upcoming?days=1');
+    expect(up.map(u => u.at)).toEqual([new Date(2026, 10, 26, 9, 5).toISOString()]);
+  });
+
   it('posponer mueve la alarma', async () => {
     await post('/api/medicines', { ...MET, times: ['08:00'] });
     vi.setSystemTime(new Date(2026, 10, 26, 8, 2));

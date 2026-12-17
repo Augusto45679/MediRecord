@@ -98,7 +98,13 @@ const addDays = (day: string, n: number) => {
 };
 const daysBetween = (a: string, b: string) => Math.round((dayStart(b).getTime() - dayStart(a).getTime()) / 86_400_000);
 const weekdayKey = (day: string) => DAY_KEYS[(dayStart(day).getDay() + 6) % 7];
-const atTime = (day: string, time: string) => new Date(dayStart(day).getTime() + minutes(time) * 60_000);
+const atTime = (day: string, time: string) => {
+  // Un día con cambio de hora puede durar 23 o 25 horas.
+  const date = dayStart(day);
+  const [hour, minute] = time.split(':').map(Number);
+  date.setHours(hour, minute, 0, 0);
+  return date;
+};
 
 // ---------- cálculo de tomas (espejo de schedule.py) ----------
 
@@ -174,7 +180,7 @@ function buildDayDoses(medicines: StoredMedicine[], logs: StoredLog[], day: stri
       }
       view.postponedUntil = null;
     } else {
-      const deadline = new Date(atTime(day, t).getTime() + wait * 60_000);
+      const deadline = new Date(atTime(day, l?.postponedUntil || t).getTime() + wait * 60_000);
       if (l?.status === 'unconfirmed' || day < today || now > deadline) view.status = 'unconfirmed';
     }
     out.push(view);
